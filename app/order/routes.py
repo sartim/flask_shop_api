@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 from flask_cors import cross_origin
 from sqlalchemy import func
 
@@ -141,3 +141,64 @@ def demo_reset():
     except Exception as e:
         db.session.rollback()
         return jsonify({'status': 'error', 'error': str(e)}), 500
+
+
+@order_api.route('/api/v1/payments/mpesa/stk-push', methods=['POST'])
+@cross_origin()
+def mpesa_stk_push():
+    """Initiate an M-Pesa STK Push payment prompt using mpesa-sdk."""
+    import os
+    try:
+        from mpesa_sdk import MpesaClient
+    except ImportError as exc:
+        return jsonify({'status': 'error', 'error': f'mpesa-sdk not installed: {exc}'}), 500
+
+    data = request.get_json(silent=True) or {}
+    phone = str(data.get('phone', '')).strip()
+    amount = data.get('amount', 1)
+    order_id = data.get('order_id', 'ORDER')
+
+    if not phone:
+        return jsonify({'status': 'error', 'error': 'phone is required (e.g. 2547XXXXXXXX)'}), 400
+
+    consumer_key = os.environ.get('MPESA_CONSUMER_KEY', '')
+    consumer_secret = os.environ.get('MPESA_CONSUMER_SECRET', '')
+    shortcode = os.environ.get('MPESA_SHORTCODE', '174379')
+    passkey = os.environ.get('MPESA_PASSKEY', '')
+    callback_url = os.environ.get(
+        'MPESA_CALLBACK_URL',
+        'https://flask-shop-api.vercel.app/api/v1/payments/mpesa/callback',
+    )
+
+    if not consumer_key or not consumer_secret or not passkey:
+        return jsonify({
+            'status': 'error',
+            'error': 'M-Pesa credentials (MPESA_CONSUMER_KEY, MPESA_CONSUMER_SECRET, MPESA_PASSKEY) are not configured on the server.',
+        }), 503
+
+    try:
+        client = MpesaClient(
+            consumer_key=consumer_key,
+            consumer_secret=consumer_secret,
+            environment=os.environ.get('MPESA_ENV', 'sandbox'),
+        )
+        res = client.stk_push(
+            business_short_code=shortcode,
+            passkey=passkey,
+            amount=int(amount),
+            phone_number=phone,
+            callback_url=callback_url,
+            account_reference=f'Order-{order_id}',
+            transaction_desc=f'Payment for Order #{order_id}',
+        )
+        return jsonify({'status': 'ok', 'data': res})
+    except Exception as e:
+        return jsonify({'status': 'error', 'error': str(e)}), 500
+
+
+@order_api.route('/api/v1/payments/mpesa/callback', methods=['POST'])
+@cross_origin()
+def mpesa_callback():
+    """Receive M-Pesa STK Push callback."""
+    payload = request.get_json(silent=True) or {}
+    return jsonify({'ResultCode': 0, 'ResultDesc': 'Accepted', 'received': bool(payload)})
