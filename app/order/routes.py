@@ -62,13 +62,15 @@ def order_daily_count():
 def demo_reset():
     """Reset demo orders to a clean 7-day sample dataset (called daily by Vercel Cron)."""
     from datetime import datetime, timedelta
+    from app.order.models import OrderItem
     from app.user.models import User
 
     demo_user = User.query.filter_by(email='demo@mail.com').first()
     if not demo_user:
         return jsonify({'status': 'skipped', 'reason': 'demo user not found'}), 200
 
-    # Clear existing orders and re-seed 7 days of sample orders
+    # Clear existing order items & orders, then re-seed 7 days of sample orders
+    OrderItem.query.delete()
     Order.query.delete()
     db.session.commit()
 
