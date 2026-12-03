@@ -98,14 +98,14 @@ def demo_reset():
 
         # Ensure sample demo users exist
         sample_users = [
-            ('alice_demo', 'alice@demo.com'),
-            ('bob_demo', 'bob@demo.com'),
-            ('carol_demo', 'carol@demo.com'),
+            ('Alice', 'Demo', 'alice@demo.com'),
+            ('Bob', 'Demo', 'bob@demo.com'),
+            ('Carol', 'Demo', 'carol@demo.com'),
         ]
         seeded_users = 0
-        for uname, uemail in sample_users:
+        for fname, lname, uemail in sample_users:
             if not User.query.filter_by(email=uemail).first():
-                u = User(username=uname, email=uemail, password='demo_pass')
+                u = User(first_name=fname, last_name=lname, email=uemail, password='demo_pass', is_active=True, deleted=False)
                 db.session.add(u)
                 seeded_users += 1
 
