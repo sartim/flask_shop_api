@@ -74,22 +74,43 @@ def demo_reset():
         status = Status.query.first()
         status_id = status.id if status else None
 
-        # Clear existing order items & orders, then re-seed 7 days of sample orders
+        # Clear existing order items & orders, then re-seed orders across time
         OrderItem.query.delete()
         Order.query.delete()
         db.session.commit()
 
         now = datetime.utcnow()
-        sample_counts = [3, 5, 2, 7, 4, 6, 8]
-        for days_ago, count in enumerate(reversed(sample_counts)):
+        # (days_ago, count) covering today, yesterday, this month, last month, this year, last year
+        time_buckets = [
+            (0, 8), (1, 6), (2, 4), (3, 7), (4, 2), (5, 5), (6, 3),
+            (32, 4), (35, 3),   # last month
+            (90, 5), (180, 4),  # earlier this year
+            (370, 6), (400, 4), # last year
+        ]
+        seeded_orders = 0
+        for days_ago, count in time_buckets:
             order_time = now - timedelta(days=days_ago)
             for _ in range(count):
                 order = Order(user_id=demo_user.id, status_id=status_id, deleted=False)
                 order.created_at = order_time
                 db.session.add(order)
+                seeded_orders += 1
+
+        # Ensure sample demo users exist
+        sample_users = [
+            ('alice_demo', 'alice@demo.com'),
+            ('bob_demo', 'bob@demo.com'),
+            ('carol_demo', 'carol@demo.com'),
+        ]
+        seeded_users = 0
+        for uname, uemail in sample_users:
+            if not User.query.filter_by(email=uemail).first():
+                u = User(username=uname, email=uemail, password='demo_pass', role_id=demo_user.role_id)
+                db.session.add(u)
+                seeded_users += 1
 
         db.session.commit()
-        return jsonify({'status': 'ok', 'seeded_orders': sum(sample_counts)})
+        return jsonify({'status': 'ok', 'seeded_orders': seeded_orders, 'seeded_users': seeded_users})
     except Exception as e:
         db.session.rollback()
         return jsonify({'status': 'error', 'error': str(e)}), 500
