@@ -105,7 +105,7 @@ def demo_reset():
         seeded_users = 0
         for uname, uemail in sample_users:
             if not User.query.filter_by(email=uemail).first():
-                u = User(username=uname, email=uemail, password='demo_pass', role_id=demo_user.role_id)
+                u = User(username=uname, email=uemail, password='demo_pass')
                 db.session.add(u)
                 seeded_users += 1
 
