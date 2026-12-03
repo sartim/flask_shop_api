@@ -1,5 +1,9 @@
-from flask import Blueprint
+from flask import Blueprint, jsonify
+from flask_cors import cross_origin
+from sqlalchemy import func
 
+from app.core.app import db
+from app.order.models import Order
 from app.order.api import (
     OrderApi, OrderTotalSumTodayApi, OrderCountApi, OrderItemApi
 )
@@ -31,3 +35,23 @@ register_complex_api(
     '/orders',
     '/items'
 )
+
+
+@order_api.route('/order/daily/count/', methods=['GET'])
+@cross_origin()
+def order_daily_count():
+    """Return daily order counts for the dashboard chart."""
+    rows = (
+        db.session.query(
+            func.date(Order.created_at).label('date'),
+            func.count(Order.id).label('value'),
+        )
+        .group_by(func.date(Order.created_at))
+        .order_by(func.date(Order.created_at))
+        .all()
+    )
+    return jsonify([
+        {'date': str(row.date), 'value': int(row.value)}
+        for row in rows
+        if row.date is not None
+    ])
