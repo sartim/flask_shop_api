@@ -55,3 +55,31 @@ def order_daily_count():
         for row in rows
         if row.date is not None
     ])
+
+
+@order_api.route('/api/v1/demo/reset', methods=['GET', 'POST'])
+@cross_origin()
+def demo_reset():
+    """Reset demo orders to a clean 7-day sample dataset (called daily by Vercel Cron)."""
+    from datetime import datetime, timedelta
+    from app.user.models import User
+
+    demo_user = User.query.filter_by(email='demo@mail.com').first()
+    if not demo_user:
+        return jsonify({'status': 'skipped', 'reason': 'demo user not found'}), 200
+
+    # Clear existing orders and re-seed 7 days of sample orders
+    Order.query.delete()
+    db.session.commit()
+
+    now = datetime.utcnow()
+    sample_counts = [3, 5, 2, 7, 4, 6, 8]
+    for days_ago, count in enumerate(reversed(sample_counts)):
+        order_time = now - timedelta(days=days_ago)
+        for _ in range(count):
+            order = Order(user_id=demo_user.id, status_id=1, deleted=False)
+            order.created_at = order_time
+            db.session.add(order)
+
+    db.session.commit()
+    return jsonify({'status': 'ok', 'seeded_orders': sum(sample_counts)})
