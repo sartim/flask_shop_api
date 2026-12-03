@@ -10,7 +10,7 @@ register_basic_api(
 )
 register_basic_api(
     user_api, OnlineStatusApi, 'users_online_api',
-    '/users/online', methods=['POST']
+    '/users/online', methods=['GET', 'POST']
 )
 register_api(
     user_api, UserApi, 'user_api', '/users', pk='_id')
