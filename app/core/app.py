@@ -42,7 +42,7 @@ ma = Marshmallow(app)
 migrate = Migrate(app, db)
 jwt = JWTManager(app)
 CORS(app, supports_credentials=True)
-socketio = SocketIO(app)
+socketio = SocketIO(app, cors_allowed_origins="*")
 
 from app.core.callbacks import *
 from app.auth.routes import auth_api
