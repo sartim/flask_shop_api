@@ -62,7 +62,9 @@ def order_daily_count():
 def demo_reset():
     """Reset demo orders to a clean 7-day sample dataset (called daily by Vercel Cron)."""
     from datetime import datetime, timedelta
+    from app.category.models import Category
     from app.order.models import OrderItem
+    from app.product.models import Product
     from app.status.models import Status
     from app.user.models import User
 
@@ -109,8 +111,33 @@ def demo_reset():
                 db.session.add(u)
                 seeded_users += 1
 
+        # Ensure sample demo products exist
+        category = Category.query.first()
+        category_id = category.id if category else None
+        sample_products = [
+            ('MacBook Pro 16"', 'Apple', 2499.0, 15),
+            ('iPhone 15 Pro', 'Apple', 1199.0, 30),
+            ('Apple Watch Ultra', 'Apple', 799.0, 20),
+            ('Sony WH-1000XM5', 'Sony', 399.0, 25),
+            ('Dell XPS 15', 'Dell', 1899.0, 10),
+        ]
+        seeded_products = 0
+        products = []
+        for pname, pbrand, pprice, pitems in sample_products:
+            prod = Product.query.filter_by(name=pname).first()
+            if not prod:
+                prod = Product(name=pname, brand=pbrand, items=pitems, price=pprice, category_id=category_id, deleted=False)
+                db.session.add(prod)
+                seeded_products += 1
+            products.append(prod)
+
         db.session.commit()
-        return jsonify({'status': 'ok', 'seeded_orders': seeded_orders, 'seeded_users': seeded_users})
+        return jsonify({
+            'status': 'ok',
+            'seeded_orders': seeded_orders,
+            'seeded_users': seeded_users,
+            'seeded_products': seeded_products,
+        })
     except Exception as e:
         db.session.rollback()
         return jsonify({'status': 'error', 'error': str(e)}), 500
