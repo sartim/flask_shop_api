@@ -120,3 +120,25 @@ password: `demo_pass`
 * /api/v1/statuses
 * /api/v1/orders
 * /api/v1/reviews
+
+## M-PESA Integration & Safe Demo Seeding
+
+### Environment Variables
+See `.env.example` for required Daraja sandbox/production variables:
+- `MPESA_ENV` (`sandbox` or `production`)
+- `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`
+- `MPESA_SHORTCODE`, `MPESA_PASSKEY`
+- `MPESA_CALLBACK_URL`
+
+### Database Migrations
+```sh
+flask db upgrade
+```
+
+### Safe Demo Seeding
+`POST /api/v1/demo/seed` (JWT-protected, idempotent — never deletes existing records).
+
+### Running Tests
+```sh
+ENV=TEST python3 -m unittest tests/test_mpesa_payment.py
+```

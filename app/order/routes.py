@@ -1,9 +1,15 @@
 from flask import Blueprint, jsonify, request
 from flask_cors import cross_origin
+from flask_jwt_extended import jwt_required
 from sqlalchemy import func
 
 from app.core.app import db
-from app.order.models import Order
+from app.order.models import Order, PaymentTransaction
+from app.order.mpesa_service import (
+    initiate_stk_push,
+    process_stk_callback,
+    serialize_transaction,
+)
 from app.order.api import (
     OrderApi, OrderTotalSumTodayApi, OrderCountApi, OrderItemApi
 )
@@ -57,13 +63,13 @@ def order_daily_count():
     ])
 
 
-@order_api.route('/api/v1/demo/reset', methods=['GET', 'POST'])
+@order_api.route('/api/v1/demo/seed', methods=['POST'])
 @cross_origin()
-def demo_reset():
-    """Reset demo orders to a clean 7-day sample dataset (called daily by Vercel Cron)."""
+@jwt_required()
+def demo_seed():
+    """Idempotently seed demo users, products, and orders without deleting existing data."""
     from datetime import datetime, timedelta
     from app.category.models import Category
-    from app.order.models import OrderItem
     from app.product.models import Product
     from app.status.models import Status
     from app.user.models import User
@@ -76,60 +82,41 @@ def demo_reset():
         status = Status.query.first()
         status_id = status.id if status else None
 
-        # Clear existing order items & orders, then re-seed orders across time
-        OrderItem.query.delete()
-        Order.query.delete()
-        db.session.commit()
-
-        now = datetime.utcnow()
-        # (days_ago, count) covering today, yesterday, this month, last month, this year, last year
-        time_buckets = [
-            (0, 8), (1, 6), (2, 4), (3, 7), (4, 2), (5, 5), (6, 3),
-            (32, 4), (35, 3),   # last month
-            (90, 5), (180, 4),  # earlier this year
-            (370, 6), (400, 4), # last year
-        ]
-        seeded_orders = 0
-        for days_ago, count in time_buckets:
-            order_time = now - timedelta(days=days_ago)
-            for _ in range(count):
-                order = Order(user_id=demo_user.id, status_id=status_id, deleted=False)
-                order.created_at = order_time
-                db.session.add(order)
-                seeded_orders += 1
-
-        # Ensure sample demo users exist
-        sample_users = [
+        seeded_users = 0
+        for fname, lname, uemail in [
             ('Alice', 'Demo', 'alice@demo.com'),
             ('Bob', 'Demo', 'bob@demo.com'),
             ('Carol', 'Demo', 'carol@demo.com'),
-        ]
-        seeded_users = 0
-        for fname, lname, uemail in sample_users:
+        ]:
             if not User.query.filter_by(email=uemail).first():
-                u = User(first_name=fname, last_name=lname, email=uemail, password='demo_pass', is_active=True, deleted=False)
-                db.session.add(u)
+                db.session.add(User(first_name=fname, last_name=lname, email=uemail, password='demo_pass', is_active=True, deleted=False))
                 seeded_users += 1
 
-        # Ensure sample demo products exist
         category = Category.query.first()
         category_id = category.id if category else None
-        sample_products = [
+        seeded_products = 0
+        for pname, pbrand, pprice, pitems in [
             ('MacBook Pro 16"', 'Apple', 2499.0, 15),
             ('iPhone 15 Pro', 'Apple', 1199.0, 30),
             ('Apple Watch Ultra', 'Apple', 799.0, 20),
             ('Sony WH-1000XM5', 'Sony', 399.0, 25),
             ('Dell XPS 15', 'Dell', 1899.0, 10),
-        ]
-        seeded_products = 0
-        products = []
-        for pname, pbrand, pprice, pitems in sample_products:
-            prod = Product.query.filter_by(name=pname).first()
-            if not prod:
-                prod = Product(name=pname, brand=pbrand, items=pitems, price=pprice, category_id=category_id, deleted=False)
-                db.session.add(prod)
+        ]:
+            if not Product.query.filter_by(name=pname).first():
+                db.session.add(Product(name=pname, brand=pbrand, items=pitems, price=pprice, category_id=category_id, deleted=False))
                 seeded_products += 1
-            products.append(prod)
+
+        seeded_orders = 0
+        if Order.query.count() == 0:
+            now = datetime.utcnow()
+            for days_ago, count in [(0, 4), (1, 3), (3, 5)]:
+                order_time = now - timedelta(days=days_ago)
+                for _ in range(count):
+                    order = Order(user_id=demo_user.id, status_id=status_id, deleted=False)
+                    order.created_at = order_time
+                    order.order_total = 1500.00
+                    db.session.add(order)
+                    seeded_orders += 1
 
         db.session.commit()
         return jsonify({
@@ -145,60 +132,53 @@ def demo_reset():
 
 @order_api.route('/api/v1/payments/mpesa/stk-push', methods=['POST'])
 @cross_origin()
+@jwt_required()
 def mpesa_stk_push():
     """Initiate an M-Pesa STK Push payment prompt using mpesa-sdk."""
-    import os
-    try:
-        from mpesa_sdk import MpesaClient
-    except ImportError as exc:
-        return jsonify({'status': 'error', 'error': f'mpesa-sdk not installed: {exc}'}), 500
-
     data = request.get_json(silent=True) or {}
-    phone = str(data.get('phone', '')).strip()
-    amount = data.get('amount', 1)
-    order_id = data.get('order_id', 'ORDER')
-
-    if not phone:
-        return jsonify({'status': 'error', 'error': 'phone is required (e.g. 2547XXXXXXXX)'}), 400
-
-    consumer_key = os.environ.get('MPESA_CONSUMER_KEY', '')
-    consumer_secret = os.environ.get('MPESA_CONSUMER_SECRET', '')
-    shortcode = os.environ.get('MPESA_SHORTCODE', '174379')
-    passkey = os.environ.get('MPESA_PASSKEY', '')
-    callback_url = os.environ.get(
-        'MPESA_CALLBACK_URL',
-        'https://flask-shop-api.vercel.app/api/v1/payments/mpesa/callback',
-    )
-
-    if not consumer_key or not consumer_secret or not passkey:
-        return jsonify({
-            'status': 'error',
-            'error': 'M-Pesa credentials (MPESA_CONSUMER_KEY, MPESA_CONSUMER_SECRET, MPESA_PASSKEY) are not configured on the server.',
-        }), 503
-
+    order_id = data.get('order_id')
+    if order_id is None:
+        return jsonify({'status': 'error', 'error': 'order_id is required'}), 400
     try:
-        client = MpesaClient(
-            consumer_key=consumer_key,
-            consumer_secret=consumer_secret,
-            environment=os.environ.get('MPESA_ENV', 'sandbox'),
-        )
-        res = client.stk_push(
-            business_short_code=shortcode,
-            passkey=passkey,
-            amount=int(amount),
-            phone_number=phone,
-            callback_url=callback_url,
-            account_reference=f'Order-{order_id}',
-            transaction_desc=f'Payment for Order #{order_id}',
-        )
-        return jsonify({'status': 'ok', 'data': res})
-    except Exception as e:
-        return jsonify({'status': 'error', 'error': str(e)}), 500
+        order_id = int(order_id)
+    except (TypeError, ValueError):
+        return jsonify({'status': 'error', 'error': 'order_id must be an integer'}), 400
+
+    body, status_code = initiate_stk_push(
+        order_id=order_id,
+        raw_phone=data.get('phone', ''),
+        client_amount=data.get('amount'),
+    )
+    return jsonify(body), status_code
 
 
 @order_api.route('/api/v1/payments/mpesa/callback', methods=['POST'])
 @cross_origin()
 def mpesa_callback():
-    """Receive M-Pesa STK Push callback."""
+    """Receive and reconcile M-Pesa STK Push callback."""
     payload = request.get_json(silent=True) or {}
-    return jsonify({'ResultCode': 0, 'ResultDesc': 'Accepted', 'received': bool(payload)})
+    body, status_code = process_stk_callback(payload)
+    return jsonify(body), status_code
+
+
+@order_api.route('/api/v1/orders/<int:order_id>/payments', methods=['GET'])
+@cross_origin()
+@jwt_required()
+def order_payments(order_id):
+    """Retrieve payment status and transaction history for an order."""
+    order = Order.query.filter_by(id=order_id).first()
+    if not order or order.deleted:
+        return jsonify({'status': 'error', 'error': 'Order not found'}), 404
+
+    txs = (
+        PaymentTransaction.query
+        .filter_by(order_id=order_id)
+        .order_by(PaymentTransaction.created_at.desc())
+        .all()
+    )
+    return jsonify({
+        'status': 'ok',
+        'order_id': order.id,
+        'payment_status': order.payment_status,
+        'transactions': [serialize_transaction(tx) for tx in txs],
+    }), 200
