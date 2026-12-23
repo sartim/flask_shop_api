@@ -57,7 +57,7 @@ class Base:
                 "Authorization": "Bearer {}".format(req.json["access_token"])
             }
             cls.user_id = req.json["user"]["id"]
-            role = Role.get_by_name('SUPERUSER')
+            role = Role.query.filter_by(name='SUPERUSER').first()
             user_role = UserRole(user_id=cls.user_id, role_id=role.id)
             db.session.add(user_role)
             db.session.commit()
