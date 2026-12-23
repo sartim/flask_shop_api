@@ -98,9 +98,12 @@ class OnlineStatusApi(BaseResource):
     decorators = [cross_origin(), jwt_required()]
 
     def get(self):
-        users = User.get_online_users()
-        if users:
-            return self.response(users)
+        try:
+            users = User.get_online_users()
+            if users:
+                return self.response(users)
+        except Exception:
+            pass
         result = dict(count=0, results=[])
         return self.response(result)
 
