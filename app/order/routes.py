@@ -130,6 +130,48 @@ def demo_seed():
         return jsonify({'status': 'error', 'error': str(e)}), 500
 
 
+@order_api.route('/api/v1/demo/cleanup', methods=['POST'])
+@cross_origin()
+def demo_cleanup():
+    """Safely clear non-baseline demo records (only allowed when ENV=DEMO with valid secret)."""
+    import hmac
+    import os
+    from datetime import datetime, timedelta
+    from app.user.models import User
+
+    if os.environ.get('ENV') != 'DEMO':
+        return jsonify({'status': 'error', 'error': 'Demo cleanup is only enabled when ENV=DEMO'}), 403
+
+    expected_secret = os.environ.get('DEMO_CLEANUP_SECRET', '')
+    provided_secret = request.headers.get('X-Demo-Cleanup-Secret', '')
+    if not expected_secret or not hmac.compare_digest(provided_secret, expected_secret):
+        return jsonify({'status': 'error', 'error': 'Unauthorized'}), 403
+
+    keep_emails = {
+        'demo@mail.com', 'admin@mail.com',
+        'alice@demo.com', 'bob@demo.com', 'carol@demo.com',
+        'test1@mail.com', 'test2@mail.com', 'test3@mail.com',
+    }
+    cutoff_hours = int(os.environ.get('DEMO_CLEANUP_MAX_AGE_HOURS', '24'))
+    cutoff = datetime.utcnow() - timedelta(hours=cutoff_hours)
+
+    try:
+        removed_users = (
+            User.query
+            .filter(~User.email.in_(keep_emails), User.created_at < cutoff)
+            .delete(synchronize_session=False)
+        )
+        db.session.commit()
+        return jsonify({
+            'status': 'ok',
+            'removed_users': removed_users,
+            'cutoff_utc': cutoff.isoformat(),
+        }), 200
+    except Exception as exc:
+        db.session.rollback()
+        return jsonify({'status': 'error', 'error': str(exc)}), 500
+
+
 @order_api.route('/api/v1/payments/mpesa/stk-push', methods=['POST'])
 @cross_origin()
 @jwt_required()
