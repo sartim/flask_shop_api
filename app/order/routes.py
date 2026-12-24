@@ -224,3 +224,21 @@ def order_payments(order_id):
         'payment_status': order.payment_status,
         'transactions': [serialize_transaction(tx) for tx in txs],
     }), 200
+
+
+@order_api.route('/api/v1/payments', methods=['GET'])
+@cross_origin()
+@jwt_required()
+def list_payments():
+    """Return global paginated M-PESA payment ledger, optionally filtered by status."""
+    status_filter = request.args.get('status', '').strip().upper()
+    query = PaymentTransaction.query
+    if status_filter:
+        query = query.filter_by(status=status_filter)
+
+    txs = query.order_by(PaymentTransaction.created_at.desc()).limit(100).all()
+    return jsonify({
+        'status': 'ok',
+        'count': len(txs),
+        'results': [serialize_transaction(tx) for tx in txs],
+    }), 200
